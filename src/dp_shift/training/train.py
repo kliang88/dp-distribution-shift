@@ -47,7 +47,8 @@ def prevalence_weights(baseline_prevalence, source_prevalence):
             baseline_prevalence / source_prevalence)
 
 
-def pretrain_source(model, data, settings: TrainingSettings, shuffle_generator, *, class_weights=None, sampling_weights=None):
+def pretrain_source(model, data, settings: TrainingSettings, shuffle_generator, *,
+                    class_weights=None, sampling_weights=None, on_epoch_end=None):
     require(class_weights is None or sampling_weights is None, "Choose either loss weighting or oversampling")
     if class_weights is not None:
         require(len(class_weights) == 2 and all(math.isfinite(w) and w > 0 for w in class_weights),
@@ -57,11 +58,14 @@ def pretrain_source(model, data, settings: TrainingSettings, shuffle_generator, 
     epochs = settings.config.source_epochs
     model.train()
     steps = 0
-    for _ in range(epochs):
+    for epoch in range(1, epochs + 1):
         for x, y in loader:
             # Normalize by batch size, not sum of weights, including the final batch.
             step_batch(model, optimizer, x, y, len(y), class_weights=class_weights)
             steps += 1
+        if on_epoch_end is not None:
+            on_epoch_end(epoch, model)
+            model.train()
     expected = epochs * math.ceil(len(loader.dataset) / PROTOCOL.source_batch_size)
     require(steps == expected, "Incorrect source-pretraining step count")
     return model, {"steps": steps}

@@ -25,6 +25,13 @@ def parser():
     ablation.add_argument("--config", default=DEFAULT_CONFIG)
     ablation.add_argument("--records", help="Same input patient records CSV as the main experiment")
     ablation.add_argument("--workers", type=int, default=DEFAULT_ABLATION_WORKERS, help="Number of CPU workers for repeats")
+    diagnostic = commands.add_parser("overfitting", help="Log source-only training and validation AUROC")
+    diagnostic.add_argument("--input", required=True, help="Completed main results directory or results.csv")
+    diagnostic.add_argument("--output", default="results/overfitting")
+    diagnostic.add_argument("--config", default=DEFAULT_CONFIG)
+    diagnostic.add_argument("--records", help="Same input patient records CSV as the main experiment")
+    diagnostic.add_argument("--repeats", type=int, default=5, help="Use first N paired repeats (default: 5)")
+    diagnostic.add_argument("--workers", type=int, default=DEFAULT_ABLATION_WORKERS)
     plot = commands.add_parser("plot", help="Create research plots and AUPRC/AUROC slide figures")
     plot.add_argument("--input", required=True, help="Signed results directory or results.csv")
     plot.add_argument("--output", type=Path, help="Figure directory")
@@ -45,6 +52,10 @@ def main(argv=None):
             from .ablation import run
             result = run(args.input, args.output, args.config, args.records, workers=args.workers, progress=progress,
                          oversampling_from=args.oversampling_from)
+        elif args.command == "overfitting":
+            from .overfitting import run
+            result = run(args.input, args.output, args.config, args.records, repeats=args.repeats,
+                         workers=args.workers, progress=progress)
         else:
             from .evaluation import plots, slides
             result = plots.run(args.input, args.output, progress=progress)
