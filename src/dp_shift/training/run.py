@@ -45,12 +45,14 @@ def run_repeat(repeat, plan, source, target, test, masks, ordinary, private, *, 
                          "epsilon_achieved": privacy.get("epsilon_achieved"), "delta": privacy.get("delta"),
                          "clipping_norm": privacy.get("clipping_norm"), "noise_multiplier": privacy.get("noise_multiplier")})
 
-    def evaluate_pretrained(kind, level, indices, class_weights=None):
+    def evaluate_pretrained(kind, level, indices, class_weights=None, sampling_weights=None):
         source_info = {"source_size": len(indices), "source_lr": ordinary.selected.source_lr,
                        "source_epochs": config.source_epochs,
                        **{f"source_{name}_count": np.count_nonzero(mask[indices]) for name, mask in masks.items()}}
         cohort = {name: values[indices] for name, values in source.items()}
         kwargs = {} if class_weights is None else {"class_weights": class_weights}
+        if sampling_weights is not None:
+            kwargs["sampling_weights"] = sampling_weights
         pretrained, _ = pretrain_source(build_model(dimension, seed), cohort, ordinary, generator(shuffle_seed), **kwargs)
         del cohort
         evaluate(kind, level, source_info, model_state(pretrained))

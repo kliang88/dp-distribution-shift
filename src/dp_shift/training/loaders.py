@@ -3,7 +3,7 @@
 import numpy as np
 import torch
 from opacus.data_loader import DPDataLoader
-from torch.utils.data import DataLoader, TensorDataset
+from torch.utils.data import DataLoader, TensorDataset, WeightedRandomSampler
 
 from dp_shift.data.utils import require
 
@@ -21,8 +21,17 @@ def tensor_dataset(data):
     return TensorDataset(x, y)
 
 
-def source_loader(data, batch_size, rng):
-    return DataLoader(tensor_dataset(data), batch_size=batch_size, shuffle=True,
+def source_loader(data, batch_size, rng, *, sampling_weights=None):
+    dataset = tensor_dataset(data)
+    if sampling_weights is None:
+        return DataLoader(dataset, batch_size=batch_size, shuffle=True,
+                          drop_last=False, num_workers=0, generator=rng)
+    weights = torch.as_tensor(sampling_weights, dtype=torch.double)
+    require(weights.shape == (2,) and torch.isfinite(weights).all() and (weights > 0).all(),
+            "Sampling weights must be two finite positive class weights")
+    sampler = WeightedRandomSampler(weights[dataset.tensors[1].long()], num_samples=len(dataset),
+                                    replacement=True, generator=rng)
+    return DataLoader(dataset, batch_size=batch_size, sampler=sampler,
                       drop_last=False, num_workers=0, generator=rng)
 
 

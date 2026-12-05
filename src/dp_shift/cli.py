@@ -18,9 +18,10 @@ def parser():
     experiment.add_argument("--config", default=DEFAULT_CONFIG)
     experiment.add_argument("--records", help="Input patient records CSV")
     experiment.add_argument("--workers", type=int, default=1, help="Number of CPU workers for repeats")
-    ablation = commands.add_parser("ablation", help="Run the source-prevalence reweighting ablation")
+    ablation = commands.add_parser("ablation", help="Run the source-prevalence class balancing ablation")
     ablation.add_argument("--input", required=True, help="Completed main results directory or results.csv")
     ablation.add_argument("--output", default="results/prevalence_ablation")
+    ablation.add_argument("--oversampling-from", help="Existing three-condition ablation directory or CSV; run only oversampling")
     ablation.add_argument("--config", default=DEFAULT_CONFIG)
     ablation.add_argument("--records", help="Same input patient records CSV as the main experiment")
     ablation.add_argument("--workers", type=int, default=DEFAULT_ABLATION_WORKERS, help="Number of CPU workers for repeats")
@@ -42,7 +43,8 @@ def main(argv=None):
             result = run(args.output, args.config, args.records, workers=args.workers, progress=progress)
         elif args.command == "ablation":
             from .ablation import run
-            result = run(args.input, args.output, args.config, args.records, workers=args.workers, progress=progress)
+            result = run(args.input, args.output, args.config, args.records, workers=args.workers, progress=progress,
+                         oversampling_from=args.oversampling_from)
         else:
             from .evaluation import plots, slides
             result = plots.run(args.input, args.output, progress=progress)

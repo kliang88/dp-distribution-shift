@@ -13,7 +13,7 @@ set -euo pipefail
 
 # Submit from the repository root.
 # mkdir -p "logs/$(id -un)" && sbatch engaging/submit_ablation.slurm
-# Optional arguments are the input, output, config, and records paths.
+# Optional arguments: input, output, config, records, previous ablation (oversampling only).
 cd "${SLURM_SUBMIT_DIR:?Submit this script with sbatch from the repository root}"
 umask 077
 
@@ -38,6 +38,10 @@ export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
 args=(--input "$INPUT" --output "$OUTPUT" --config "$CONFIG" --workers "$WORKERS")
 if [[ -n "${4:-}" ]]; then
     args+=(--records "$4")
+fi
+
+if [[ -n "${5:-}" ]]; then
+    args+=(--oversampling-from "$5")
 fi
 
 echo "Job $SLURM_JOB_ID started on $(hostname) at $(date) with $WORKERS CPU workers"

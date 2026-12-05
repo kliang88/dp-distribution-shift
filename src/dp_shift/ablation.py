@@ -18,6 +18,9 @@ from .evaluation.summarize import interval
 
 
 CONDITIONS = ("baseline", "low_prevalence", "reweighted")
+ALL_CONDITIONS = (*CONDITIONS, "oversampled")
+WEIGHT_COLUMNS = ["negative_weight", "positive_weight"]
+SAMPLING_COLUMNS = ["negative_sampling_weight", "positive_sampling_weight"]
 METHODS = ("SGD", "DP-SGD")
 LEVEL = -8
 EPSILON = 5.0
@@ -69,14 +72,73 @@ def check_cohorts(controls, plans, arrays, masks, config):
     return cohorts
 
 
+def result_conditions(frame):
+    conditions = ALL_CONDITIONS if "oversampled" in set(frame.condition) else CONDITIONS
+    require(set(frame.condition) == set(conditions), "Unknown or incomplete ablation conditions")
+    return conditions
+
+
+def validate_grid(frame, repeats, conditions):
+    expected = {(r, c, m) for r in range(1, repeats + 1) for c in conditions for m in METHODS}
+    actual = set(frame[["repeat", "condition", "method"]].itertuples(index=False, name=None))
+    require(len(frame) == len(expected) and actual == expected, "Incomplete or duplicate ablation rows")
+    require(frame[tables.METRICS].apply(lambda col: col.between(0, 1)).all().all(), "Invalid ablation scores")
+
+
+def read_previous(input_path, controls, config):
+    """Reuse the original three conditions; verify them against main-study controls."""
+    path = Path(input_path)
+    path = path / "ablation_results.csv" if path.is_dir() else path
+    frame = pd.read_csv(path, float_precision="round_trip")
+    require(list(frame.columns) == ["condition", *tables.COLUMNS, *WEIGHT_COLUMNS],
+            "Expected the original three-condition ablation_results.csv")
+    validate_grid(frame, config.repeats, CONDITIONS)
+    keys = ["repeat", "condition", "method"]
+    old_controls = frame.loc[frame.condition.isin(CONDITIONS[:2])].set_index(keys).sort_index()
+    main_controls = controls.set_index(keys).sort_index()
+    require(old_controls.index.equals(main_controls.index), "Previous ablation control keys differ")
+    # CSV serialization may introduce tiny floating-point differences.
+    try:
+        pd.testing.assert_frame_equal(old_controls[main_controls.columns], main_controls,
+                                      check_dtype=False, rtol=1e-12, atol=1e-14)
+    except AssertionError as exc:
+        raise ValueError("Previous ablation controls differ from main-study results") from exc
+    require(old_controls[WEIGHT_COLUMNS].eq(1).all().all(), "Invalid prior control loss weights")
+    weighted = frame.loc[frame.condition.eq("reweighted")].set_index(["repeat", "method"]).sort_index()
+    low = frame.loc[frame.condition.eq("low_prevalence")].set_index(["repeat", "method"]).sort_index()
+    baseline = frame.loc[frame.condition.eq("baseline")].set_index(["repeat", "method"]).sort_index()
+    fixed = [c for c in tables.COLUMNS if c not in ("repeat", "method", *tables.METRICS, "epsilon_achieved")]
+    try:
+        pd.testing.assert_frame_equal(weighted[fixed], low[fixed], check_dtype=False, rtol=1e-12, atol=1e-14)
+    except AssertionError as exc:
+        raise ValueError("Previous reweighted settings differ from low-prevalence controls") from exc
+    p0 = baseline.source_readmission_count / baseline.source_size
+    p1 = low.source_readmission_count / low.source_size
+    require(p0.between(0, 1, inclusive="neither").all() and p1.between(0, 1, inclusive="neither").all(),
+            "Previous cohorts must contain both classes")
+    require(np.allclose(weighted.negative_weight, (1-p0)/(1-p1), rtol=1e-12, atol=1e-14) and
+            np.allclose(weighted.positive_weight, p0/p1, rtol=1e-12, atol=1e-14), "Invalid prior loss weights")
+    dp = weighted.loc[weighted.index.get_level_values("method") == "DP-SGD"]
+    require(dp.epsilon_achieved.gt(0).all() and dp.epsilon_achieved.le(EPSILON).all(),
+            "Invalid prior achieved privacy budget")
+    return frame.assign(negative_sampling_weight=1., positive_sampling_weight=1.)
+
+
 def paired_summary(frame):
+    conditions = result_conditions(frame)
+    comparisons = [("low_minus_baseline", "low_prevalence", "baseline"),
+                   ("reweighted_minus_low", "reweighted", "low_prevalence"),
+                   ("reweighted_minus_baseline", "reweighted", "baseline")]
+    if "oversampled" in conditions:
+        comparisons += [("oversampled_minus_low", "oversampled", "low_prevalence"),
+                        ("oversampled_minus_reweighted", "oversampled", "reweighted"),
+                        ("oversampled_minus_baseline", "oversampled", "baseline")]
     rows = []
     for method in METHODS:
         paired = frame.loc[frame.method.eq(method)].pivot(index="repeat", columns="condition", values="auprc")
-        require(set(paired.columns) == set(CONDITIONS) and not paired.isna().any().any(), "Incomplete ablation pairs")
-        for name, values in (("low_minus_baseline", paired.low_prevalence - paired.baseline),
-                             ("reweighted_minus_low", paired.reweighted - paired.low_prevalence),
-                             ("reweighted_minus_baseline", paired.reweighted - paired.baseline)):
+        require(set(paired.columns) == set(conditions) and not paired.isna().any().any(), "Incomplete ablation pairs")
+        for name, left, right in comparisons:
+            values = paired[left] - paired[right]
             mean, half = interval(values)
             rows.append(dict(method=method, comparison=name, n=len(values), mean=mean,
                              ci_low=mean-half, ci_high=mean+half))
@@ -88,35 +150,44 @@ def plot_auprc(frame, path):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fig, ax = plt.subplots(figsize=(6.4, 4.2), layout="constrained")
-    x = np.arange(len(CONDITIONS))
+    conditions = result_conditions(frame)
+    combined = "oversampled" in conditions
+    fig, ax = plt.subplots(figsize=(7.6 if combined else 6.4, 4.2), layout="constrained")
+    x = np.arange(len(conditions))
     for method, offset, color in zip(METHODS, (-.08, .08), ("#555555", "#2878B5"), strict=True):
         means, halves = zip(*(interval(frame.loc[frame.method.eq(method) & frame.condition.eq(c), "auprc"])
-                              for c in CONDITIONS))
-        ax.errorbar(x + offset, means, yerr=halves, fmt="o-", color=color, capsize=4,
+                              for c in conditions))
+        ax.errorbar(x + offset, means, yerr=halves, fmt="o" if combined else "o-", color=color, capsize=4,
                     label=method if method == "SGD" else "DP-SGD (ε = 5)")
     prevalence = frame.assign(prevalence=100 * frame.source_readmission_count / frame.source_size)
     p0 = prevalence.loc[prevalence.condition.eq(CONDITIONS[0]), "prevalence"].mean()
     p1 = prevalence.loc[prevalence.condition.eq(CONDITIONS[1]), "prevalence"].mean()
-    ax.set_xticks(x, [f"Baseline\n({p0:.1f}%)", f"Low prevalence\n({p1:.1f}%)", f"Reweighted\n({p1:.1f}%)"])
+    labels = [f"Baseline\n({p0:.1f}%)", f"Low prevalence\n({p1:.1f}%)", f"Reweighted\n({p1:.1f}%)"]
+    if combined:
+        labels.append(f"Oversampled\n({p1:.1f}% unique)")
+    ax.set_xticks(x, labels)
     ax.set_ylabel("Target AUPRC")
-    ax.set_title("Effect of source class reweighting on target AUPRC")
+    ax.set_title("Effect of source class balancing on target AUPRC" if combined else
+                 "Effect of source class reweighting on target AUPRC")
     ax.grid(axis="y", alpha=.2)
     ax.legend(frameon=False)
     fig.savefig(path, dpi=200)
     plt.close(fig)
 
 
-def train_repeat(repeat, plan, low, *, source, target, test, masks, ordinary, private):
+def train_repeat(repeat, plan, low, *, source, target, test, masks, ordinary, private, oversample=False):
     from .training.run import run_repeat
     from .training.train import prevalence_weights
 
     baseline, _ = plan
     weights = prevalence_weights(source["y"][baseline].mean(dtype=np.float64),
                                  source["y"][low].mean(dtype=np.float64))
-    rows = run_repeat(repeat, plan, source, target, test, masks, ordinary, (private,),
-                      source_condition=("readmission", LEVEL, low, weights))
+    condition = ("readmission", LEVEL, low, None, weights) if oversample else ("readmission", LEVEL, low, weights)
+    rows = run_repeat(repeat, plan, source, target, test, masks, ordinary, (private,), source_condition=condition)
     negative, positive = weights
+    if oversample:
+        return [{**row, "condition": "oversampled", "negative_weight": 1., "positive_weight": 1.,
+                 "negative_sampling_weight": negative, "positive_sampling_weight": positive} for row in rows]
     return [{**row, "condition": CONDITIONS[2], "negative_weight": negative, "positive_weight": positive}
             for row in rows]
 
@@ -133,18 +204,18 @@ def worker_repeat(repeat, plan, low):
     return _worker_repeat(repeat, plan, low)
 
 
-def train_repeats(repeat_fn, plans, cohorts, workers, progress):
+def train_repeats(repeat_fn, plans, cohorts, workers, progress, *, label="reweighted"):
     pending = [(repeat, plan, low) for repeat, (plan, low) in enumerate(zip(plans, cohorts, strict=True), 1)]
     rows = []
     workers = min(workers, len(pending))
-    progress(f"Running {len(pending)} reweighted repeats with {workers} CPU worker(s)…")
+    progress(f"Running {len(pending)} {label} repeats with {workers} CPU worker(s)…")
     if workers == 1:
         from .training.model import configure_cpu
 
         configure_cpu()
         for repeat, plan, low in pending:
             rows.extend(repeat_fn(repeat, plan, low))
-            progress(f"Completed reweighted repeat {repeat}/{len(pending)}")
+            progress(f"Completed {label} repeat {repeat}/{len(pending)}")
         return rows
 
     for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
@@ -155,20 +226,22 @@ def train_repeats(repeat_fn, plans, cohorts, workers, progress):
         try:
             for future in as_completed(futures):
                 rows.extend(future.result())
-                progress(f"Completed reweighted repeat {futures[future]}/{len(pending)}")
+                progress(f"Completed {label} repeat {futures[future]}/{len(pending)}")
         finally:
             for future in futures:
                 future.cancel()
     return rows
 
 
-def run(input_path, output, config_path, records=None, *, workers=DEFAULT_ABLATION_WORKERS, progress=print):
+def run(input_path, output, config_path, records=None, *, workers=DEFAULT_ABLATION_WORKERS, progress=print, oversampling_from=None):
     require(type(workers) is int and workers > 0, "workers must be a positive integer")
     output = Path(output).resolve()
     require(not output.exists() or (output.is_dir() and not any(output.iterdir())),
             "Choose a new or empty ablation output directory")
     config = load_config(config_path)
     controls, ordinary, private = controls_and_settings(input_path, config)
+    oversample = oversampling_from is not None
+    previous = read_previous(oversampling_from, controls, config) if oversample else None
     records = DEFAULT_RECORDS if records is None else records
     progress("Reconstructing main-study cohorts (no hyperparameter tuning)…")
     arrays, masks = prepare_splits(records, file_hash(records), config)
@@ -177,14 +250,13 @@ def run(input_path, output, config_path, records=None, *, workers=DEFAULT_ABLATI
     cohorts = check_cohorts(controls, plans, arrays, masks, config)
     controls = controls.assign(negative_weight=1., positive_weight=1.)
     repeat_fn = partial(train_repeat, source=source, target=target, test=test, masks=masks,
-                        ordinary=ordinary, private=private)
-    new = train_repeats(repeat_fn, plans, cohorts, workers, progress)
-    frame = pd.concat([controls, pd.DataFrame(new)], ignore_index=True)
-    expected = {(r, c, m) for r in range(1, config.repeats + 1) for c in CONDITIONS for m in METHODS}
-    actual = set(frame[["repeat", "condition", "method"]].itertuples(index=False, name=None))
-    require(len(frame) == len(expected) and actual == expected, "Incomplete or duplicate ablation rows")
-    require(frame[tables.METRICS].apply(lambda col: col.between(0, 1)).all().all(), "Invalid ablation scores")
-    frame = frame[["condition", *tables.COLUMNS, "negative_weight", "positive_weight"]]
+                        ordinary=ordinary, private=private, oversample=oversample)
+    new = train_repeats(repeat_fn, plans, cohorts, workers, progress,
+                        label="oversampled" if oversample else "reweighted")
+    reused = previous if oversample else controls
+    frame = pd.concat([reused, pd.DataFrame(new)], ignore_index=True)
+    validate_grid(frame, config.repeats, ALL_CONDITIONS if oversample else CONDITIONS)
+    frame = frame[["condition", *tables.COLUMNS, *WEIGHT_COLUMNS, *(SAMPLING_COLUMNS if oversample else [])]]
     frame = frame.sort_values(["repeat", "condition", "method"])
     summary = paired_summary(frame)
     output.mkdir(parents=True, exist_ok=True)
@@ -194,4 +266,4 @@ def run(input_path, output, config_path, records=None, *, workers=DEFAULT_ABLATI
     with atomic_output(output / "ablation_auprc.png") as temporary:
         plot_auprc(frame, temporary)
     return {"new_pretraining_runs": config.repeats, "new_target_runs": len(new),
-            "reused_target_runs": len(controls), "output": str(output)}
+            "reused_target_runs": len(reused), "output": str(output)}

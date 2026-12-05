@@ -47,11 +47,12 @@ def prevalence_weights(baseline_prevalence, source_prevalence):
             baseline_prevalence / source_prevalence)
 
 
-def pretrain_source(model, data, settings: TrainingSettings, shuffle_generator, *, class_weights=None):
+def pretrain_source(model, data, settings: TrainingSettings, shuffle_generator, *, class_weights=None, sampling_weights=None):
+    require(class_weights is None or sampling_weights is None, "Choose either loss weighting or oversampling")
     if class_weights is not None:
         require(len(class_weights) == 2 and all(math.isfinite(w) and w > 0 for w in class_weights),
                 "Class weights must be finite and positive")
-    loader = source_loader(data, PROTOCOL.source_batch_size, shuffle_generator)
+    loader = source_loader(data, PROTOCOL.source_batch_size, shuffle_generator, sampling_weights=sampling_weights)
     optimizer = make_optimizer(model, settings.selected.source_lr, PROTOCOL.momentum)
     epochs = settings.config.source_epochs
     model.train()
