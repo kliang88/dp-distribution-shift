@@ -20,11 +20,16 @@ def check_parameters(model):
     require(all(torch.isfinite(p).all().item() for p in model.parameters()), "Nonfinite model parameters")
 
 
-def step_batch(model, optimizer, x, y, expected_batch_size, private=False):
+def step_batch(model, optimizer, x, y, expected_batch_size, private=False, *, class_weights=None):
     optimizer.zero_grad(set_to_none=True)
     logits = model(x).squeeze(-1)
+    require(not private or class_weights is None, "Class weights are source-only")
     if private:
         loss = F.binary_cross_entropy_with_logits(logits, y) if len(y) else logits.sum()
+    elif class_weights is not None:
+        negative, positive = class_weights
+        weights = torch.where(y == 1, positive, negative)
+        loss = F.binary_cross_entropy_with_logits(logits, y, weight=weights, reduction="sum") / expected_batch_size
     else:
         loss = F.binary_cross_entropy_with_logits(logits, y, reduction="sum") / expected_batch_size
     require(torch.isfinite(loss).item(), "Nonfinite training loss")
@@ -34,7 +39,18 @@ def step_batch(model, optimizer, x, y, expected_batch_size, private=False):
     return float(loss.detach())
 
 
-def pretrain_source(model, data, settings: TrainingSettings, shuffle_generator):
+def prevalence_weights(baseline_prevalence, source_prevalence):
+    """Return (negative, positive) weights restoring baseline class mass."""
+    require(0 < baseline_prevalence < 1 and 0 < source_prevalence < 1,
+            "Both source cohorts must contain both classes")
+    return ((1 - baseline_prevalence) / (1 - source_prevalence),
+            baseline_prevalence / source_prevalence)
+
+
+def pretrain_source(model, data, settings: TrainingSettings, shuffle_generator, *, class_weights=None):
+    if class_weights is not None:
+        require(len(class_weights) == 2 and all(math.isfinite(w) and w > 0 for w in class_weights),
+                "Class weights must be finite and positive")
     loader = source_loader(data, PROTOCOL.source_batch_size, shuffle_generator)
     optimizer = make_optimizer(model, settings.selected.source_lr, PROTOCOL.momentum)
     epochs = settings.config.source_epochs
@@ -42,8 +58,8 @@ def pretrain_source(model, data, settings: TrainingSettings, shuffle_generator):
     steps = 0
     for _ in range(epochs):
         for x, y in loader:
-            # Ordinary mean BCE, including the final partial batch.
-            step_batch(model, optimizer, x, y, len(y))
+            # Normalize by batch size, not sum of weights, including the final batch.
+            step_batch(model, optimizer, x, y, len(y), class_weights=class_weights)
             steps += 1
     expected = epochs * math.ceil(len(loader.dataset) / PROTOCOL.source_batch_size)
     require(steps == expected, "Incorrect source-pretraining step count")

@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 import sys
 
-from .config import DEFAULT_CONFIG
+from .config import DEFAULT_ABLATION_WORKERS, DEFAULT_CONFIG
 
 
 DEFAULT_OUTPUT = "results/signed_source_shift"
@@ -18,6 +18,12 @@ def parser():
     experiment.add_argument("--config", default=DEFAULT_CONFIG)
     experiment.add_argument("--records", help="Input patient records CSV")
     experiment.add_argument("--workers", type=int, default=1, help="Number of CPU workers for repeats")
+    ablation = commands.add_parser("ablation", help="Run the source-prevalence reweighting ablation")
+    ablation.add_argument("--input", required=True, help="Completed main results directory or results.csv")
+    ablation.add_argument("--output", default="results/prevalence_ablation")
+    ablation.add_argument("--config", default=DEFAULT_CONFIG)
+    ablation.add_argument("--records", help="Same input patient records CSV as the main experiment")
+    ablation.add_argument("--workers", type=int, default=DEFAULT_ABLATION_WORKERS, help="Number of CPU workers for repeats")
     plot = commands.add_parser("plot", help="Create research plots and AUPRC/AUROC slide figures")
     plot.add_argument("--input", required=True, help="Signed results directory or results.csv")
     plot.add_argument("--output", type=Path, help="Figure directory")
@@ -34,6 +40,9 @@ def main(argv=None):
         if args.command == "experiment":
             from .sweep import run
             result = run(args.output, args.config, args.records, workers=args.workers, progress=progress)
+        elif args.command == "ablation":
+            from .ablation import run
+            result = run(args.input, args.output, args.config, args.records, workers=args.workers, progress=progress)
         else:
             from .evaluation import plots, slides
             result = plots.run(args.input, args.output, progress=progress)

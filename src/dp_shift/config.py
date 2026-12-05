@@ -8,6 +8,7 @@ from .data.utils import read_json, require
 
 
 DEFAULT_CONFIG = "configs/experiment.json"
+DEFAULT_ABLATION_WORKERS = 8
 PARTITIONS = ("source_pool", "proxy_train", "proxy_validation", "target_train", "target_test")
 
 

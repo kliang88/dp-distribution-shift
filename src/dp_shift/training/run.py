@@ -12,7 +12,7 @@ from .train import pretrain_source, train_target
 from .tune import predict
 
 
-def run_repeat(repeat, plan, source, target, test, masks, ordinary, private):
+def run_repeat(repeat, plan, source, target, test, masks, ordinary, private, *, source_condition=None):
     config = ordinary.config
     dimension = source["X"].shape[1]
     baseline, swaps = plan
@@ -45,14 +45,19 @@ def run_repeat(repeat, plan, source, target, test, masks, ordinary, private):
                          "epsilon_achieved": privacy.get("epsilon_achieved"), "delta": privacy.get("delta"),
                          "clipping_norm": privacy.get("clipping_norm"), "noise_multiplier": privacy.get("noise_multiplier")})
 
-    def evaluate_pretrained(kind, level, indices):
+    def evaluate_pretrained(kind, level, indices, class_weights=None):
         source_info = {"source_size": len(indices), "source_lr": ordinary.selected.source_lr,
                        "source_epochs": config.source_epochs,
                        **{f"source_{name}_count": np.count_nonzero(mask[indices]) for name, mask in masks.items()}}
         cohort = {name: values[indices] for name, values in source.items()}
-        pretrained, _ = pretrain_source(build_model(dimension, seed), cohort, ordinary, generator(shuffle_seed))
+        kwargs = {} if class_weights is None else {"class_weights": class_weights}
+        pretrained, _ = pretrain_source(build_model(dimension, seed), cohort, ordinary, generator(shuffle_seed), **kwargs)
         del cohort
         evaluate(kind, level, source_info, model_state(pretrained))
+
+    if source_condition is not None:
+        evaluate_pretrained(*source_condition)
+        return rows
 
     evaluate("scratch", 0, {})
     evaluate_pretrained("baseline", 0, baseline)
