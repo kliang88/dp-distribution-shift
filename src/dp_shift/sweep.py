@@ -90,7 +90,13 @@ def run(output, config_path, records=None, *, workers=1, progress=print):
     require(not work.is_symlink(), "Invalid experiment workspace")
     work.mkdir(parents=True, exist_ok=True, mode=0o700)
     with FileLock(work / "run.lock", timeout=0):
-        return run_study(output, work, config_path, DEFAULT_RECORDS if records is None else records, workers, progress)
+        result = run_study(output, work, config_path, DEFAULT_RECORDS if records is None else records, workers, progress)
+    # Close the lock file before unlinking it on network filesystems.
+    try:
+        shutil.rmtree(work)
+    except OSError as error:
+        progress(f"Results were published, but workspace cleanup failed for {work}: {error}")
+    return result
 
 
 def run_study(output, work, config_path, records, workers, progress):
@@ -152,5 +158,4 @@ def run_study(output, work, config_path, records, workers, progress):
     tables.validate(frame, config)
     with atomic_output(result) as temporary:
         frame.astype(dict.fromkeys(tables.INTEGER_COLUMNS, "Int64")).to_csv(temporary, index=False)
-    shutil.rmtree(work)
     return {"evaluated_models": len(frame), "repeats": config.repeats, "output": str(result)}

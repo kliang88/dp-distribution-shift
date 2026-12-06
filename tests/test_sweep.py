@@ -1,5 +1,6 @@
 """Exercise repeat-level reuse and publication on synthetic patients."""
 
+import errno
 from pathlib import Path
 
 import pandas as pd
@@ -76,3 +77,21 @@ def test_parallel_repeats_match_serial_sgd(experiment_inputs):
     pd.testing.assert_frame_equal(one[tables.MODEL_KEYS], many[tables.MODEL_KEYS])
     pd.testing.assert_frame_equal(one.loc[one.method.eq("SGD")], many.loc[many.method.eq("SGD")], check_exact=True)
     assert Path(output / "results.csv").read_text().splitlines()[0] == ",".join(tables.COLUMNS)
+
+
+def test_cleanup_failure_preserves_published_results(experiment_inputs, monkeypatch):
+    output, config, records = experiment_inputs
+    messages = []
+
+    def fail_cleanup(work):
+        with sweep.FileLock(work / "run.lock", timeout=0):
+            assert (output / "results.csv").is_file()
+        raise OSError(errno.ENOTEMPTY, "Directory not empty", work)
+
+    monkeypatch.setattr(sweep.shutil, "rmtree", fail_cleanup)
+    result = sweep.run(output, config, records, progress=messages.append)
+
+    scores = tables.read(result["output"])
+    tables.validate(scores, load_config(config))
+    assert result["evaluated_models"] == len(scores)
+    assert any("workspace cleanup failed" in message for message in messages)
