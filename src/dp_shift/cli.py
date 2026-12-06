@@ -35,6 +35,11 @@ def parser():
     plot = commands.add_parser("plot", help="Create research plots and AUPRC/AUROC slide figures")
     plot.add_argument("--input", required=True, help="Signed results directory or results.csv")
     plot.add_argument("--output", type=Path, help="Figure directory")
+    paper = commands.add_parser("paper-figures", help="Create paper figures from saved results")
+    paper.add_argument("--input", required=True, help="Main results directory or results.csv")
+    paper.add_argument("--ablation", required=True, help="Combined ablation directory or ablation_results.csv")
+    paper.add_argument("--overfitting", required=True, help="Overfitting directory or learning_curves.csv")
+    paper.add_argument("--output", type=Path, default=Path("results/paper_figures"), help="Figure directory")
     return cli
 
 
@@ -56,6 +61,9 @@ def main(argv=None):
             from .overfitting import run
             result = run(args.input, args.output, args.config, args.records, repeats=args.repeats,
                          workers=args.workers, progress=progress)
+        elif args.command == "paper-figures":
+            from .evaluation import paper
+            result = paper.run(args.input, args.ablation, args.overfitting, args.output, progress=progress)
         else:
             from .evaluation import plots, slides
             result = plots.run(args.input, args.output, progress=progress)

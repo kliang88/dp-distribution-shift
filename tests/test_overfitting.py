@@ -85,4 +85,5 @@ def test_diagnostic_end_to_end(experiment_inputs, signed_results, workers):
     assert set(curves.epoch) == {1, 3}
     np.testing.assert_allclose(curves.generalization_gap, curves.train_auroc - curves.validation_auroc)
     assert (output / "learning_curves.png").stat().st_size > 0
+    assert read_json(output / overfitting.CURVE_METADATA) == {"main_results_sha256": file_hash(main)}
     assert main.read_bytes() == original

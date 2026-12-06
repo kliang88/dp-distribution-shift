@@ -11,11 +11,13 @@ from .ablation import ALL_CONDITIONS, check_cohorts, controls_and_settings, trai
 from .config import DEFAULT_ABLATION_WORKERS, load_config
 from .data.prepare import DEFAULT_RECORDS, prepare_splits
 from .data.sampling import plan_swaps
-from .data.utils import atomic_output, file_hash, require
+from .data.utils import atomic_output, file_hash, require, write_json
+from .evaluation import tables
 from .evaluation.summarize import interval
 
 
 CHECKPOINTS = (1, 8, 16, 32)
+CURVE_METADATA = "learning_curves_metadata.json"
 LABELS = ("Baseline", "Low prevalence", "Reweighting", "Oversampling")
 
 
@@ -91,7 +93,10 @@ def run(input_path, output, config_path, records=None, *, repeats=5,
     output = Path(output).resolve()
     require(not output.exists() or (output.is_dir() and not any(output.iterdir())),
             "Choose a new or empty overfitting output directory")
-    controls, ordinary, _ = controls_and_settings(input_path, config)
+    main_path = tables.results_path(input_path)
+    main_hash = file_hash(main_path)
+    controls, ordinary, _ = controls_and_settings(main_path, config)
+    require(file_hash(main_path) == main_hash, "Main results changed while reading them")
     records = DEFAULT_RECORDS if records is None else records
     progress("Reconstructing original source cohorts and public proxy validation split…")
     arrays, masks = prepare_splits(records, file_hash(records), config)
@@ -110,6 +115,8 @@ def run(input_path, output, config_path, records=None, *, repeats=5,
     output.mkdir(parents=True, exist_ok=True)
     with atomic_output(output / "learning_curves.csv") as temporary:
         frame.to_csv(temporary, index=False)
+    with atomic_output(output / CURVE_METADATA) as temporary:
+        write_json(temporary, {"main_results_sha256": main_hash})
     with atomic_output(output / "learning_curves.png") as temporary:
         plot_curves(frame, temporary)
     return {"source_pretraining_runs": repeats * len(ALL_CONDITIONS), "target_training_runs": 0,
