@@ -17,8 +17,12 @@ set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:?Submit this script with sbatch from the repository root}"
 umask 077
 
-INPUT="${1:-results/final}"
-OUTPUT="${2:-results/$(id -un)/ablation_${SLURM_JOB_ID:?Missing Slurm job ID}}"
+INPUT="${1:-results/regularization/main/results.csv}"
+DEFAULT_OUTPUT=results/regularization/prevalence_reweighting
+if [[ -n "${5:-}" ]]; then
+    DEFAULT_OUTPUT=results/regularization/prevalence_oversampling
+fi
+OUTPUT="${2:-$DEFAULT_OUTPUT}"
 CONFIG="${3:-configs/regularization_tuned.json}"
 WORKERS="${SLURM_CPUS_PER_TASK:?Request CPUs with --cpus-per-task}"
 PYTHON="${DP_SHIFT_VENV:-.venv}/bin/python"

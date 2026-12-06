@@ -17,8 +17,8 @@ set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:?Submit this script with sbatch from the repository root}"
 umask 077
 
-INPUT="${1:-results/final}"
-OUTPUT="${2:-results/$(id -un)/overfitting_${SLURM_JOB_ID:?Missing Slurm job ID}}"
+INPUT="${1:-results/regularization/main/results.csv}"
+OUTPUT="${2:-results/regularization/overfitting}"
 CONFIG="${3:-configs/regularization_tuned.json}"
 REPEATS="${5:-5}"
 WORKERS="${SLURM_CPUS_PER_TASK:?Request CPUs with --cpus-per-task}"
