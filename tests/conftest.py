@@ -58,9 +58,10 @@ def signed_results():
             row = {"repeat": repeat, "shift_type": kind, "shift_pp": pp, "method": method, "epsilon": epsilon,
                    "auprc": .19 if kind == "scratch" else .2 + pp / 1000, "auroc": .6, "brier_score": .12,
                    "target_train_size": 400, "target_test_size": 1000, "target_test_readmission_count": 96,
-                   "target_lr": .01, "target_epochs": 2, "target_steps": 24, "seed": 42}
+                   "target_lr": .01, "target_epochs": 2, "target_steps": 24, "seed": 42,
+                   "target_weight_decay": 0.}
             if kind != "scratch":
-                row.update(source_size=1000, source_lr=.03, source_epochs=3)
+                row.update(source_size=1000, source_lr=.03, source_epochs=3, source_weight_decay=0.)
                 counts = {"readmission": 100 + repeat, "age": 450, "circulatory": 300, "complexity": 700}
                 if kind in counts:
                     counts[kind] += 10 * pp

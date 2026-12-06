@@ -99,8 +99,8 @@ def test_weighted_source_loss():
         step_batch(model, make_optimizer(model, .01), x, y, len(y), private=True, class_weights=(neg, pos))
 
 
-@pytest.mark.parametrize("workers", [1, 2])
-def test_ablation_end_to_end(experiment_inputs, workers):
+@pytest.mark.parametrize("workers,tuned", [(1, False), (2, False), (1, True)])
+def test_ablation_end_to_end(experiment_inputs, workers, tuned):
     pytest.importorskip("opacus")
     from dp_shift import ablation, sweep
     from dp_shift.data.utils import read_json, write_json
@@ -108,6 +108,8 @@ def test_ablation_end_to_end(experiment_inputs, workers):
     main_output, config_path, records = experiment_inputs
     choices = read_json(config_path)
     choices["shift_pp"] = [-8, 2]
+    choices["regularization"] = (dict(source_weight_decay_grid=[0., .0001], target_weight_decay_grid=[0., .001])
+                                 if tuned else dict(source_weight_decay=.0001, target_weight_decay=.001))
     write_json(config_path, choices)
     sweep.run(main_output, config_path, records, progress=lambda _: None)
     original = (main_output / "results.csv").read_bytes()
@@ -118,10 +120,16 @@ def test_ablation_end_to_end(experiment_inputs, workers):
     assert result["reused_target_runs"] == 8
     frame = pd.read_csv(output / "ablation_results.csv")
     assert len(frame) == 12
+    if tuned:
+        assert frame.source_weight_decay.isin([0., .0001]).all()
+        assert frame.target_weight_decay.isin([0., .001]).all()
+    else:
+        assert frame.source_weight_decay.eq(.0001).all()
+        assert frame.target_weight_decay.eq(.001).all()
     low = frame.loc[frame.condition.eq("low_prevalence")].set_index(["repeat", "method"])
     weighted = frame.loc[frame.condition.eq("reweighted")].set_index(["repeat", "method"])
     for col in ("source_size", "source_readmission_count", "source_age_count", "source_circulatory_count",
-                "source_complexity_count", "target_steps"):
+                "source_complexity_count", "target_steps", "source_weight_decay", "target_weight_decay"):
         pd.testing.assert_series_equal(low[col], weighted[col])
     assert weighted.positive_weight.gt(1).all()
     assert weighted.loc[weighted.index.get_level_values("method") == "DP-SGD", "epsilon_achieved"].le(5).all()

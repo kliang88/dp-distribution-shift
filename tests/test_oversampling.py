@@ -97,9 +97,24 @@ def test_oversampling_end_to_end(experiment_inputs):
     assert prior_csv.read_bytes() == original
     assert (main / 'results.csv').read_bytes() == original_main
 
-    prior_frame.loc[prior_frame.condition.eq('baseline'), 'auprc'] = 0.
-    prior_frame.to_csv(prior_csv, index=False)
     config = load_config(config_path)
     controls, _, _ = ablation.controls_and_settings(main, config)
+    legacy_columns = ['condition', *tables.LEGACY_COLUMNS, *ablation.WEIGHT_COLUMNS]
+    prior_frame[legacy_columns].to_csv(prior_csv, index=False)
+    recovered = ablation.read_previous(prior, controls, config)
+    assert recovered[tables.REGULARIZATION].eq(0.).all().all()
+
+    prior_frame.assign(target_weight_decay=1e-15).to_csv(prior_csv, index=False)
+    with pytest.raises(ValueError, match='regularization settings'):
+        ablation.read_previous(prior, controls, config)
+
+    altered = prior_frame.copy()
+    altered.loc[altered.condition.eq('reweighted'), 'target_weight_decay'] = 1e-15
+    altered.to_csv(prior_csv, index=False)
+    with pytest.raises(ValueError, match='reweighted regularization settings'):
+        ablation.read_previous(prior, controls, config)
+
+    prior_frame.loc[prior_frame.condition.eq('baseline'), 'auprc'] = 0.
+    prior_frame.to_csv(prior_csv, index=False)
     with pytest.raises(ValueError, match='controls differ'):
         ablation.read_previous(prior, controls, config)

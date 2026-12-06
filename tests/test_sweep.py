@@ -7,12 +7,16 @@ import pytest
 
 from dp_shift import sweep
 from dp_shift.config import load_config
+from dp_shift.data.utils import read_json, write_json
 from dp_shift.evaluation import tables
 from dp_shift.training import run as training
 
 
 def test_resume_reuses_preparation_tuning_and_completed_repeats(experiment_inputs, monkeypatch):
     output, config, records = experiment_inputs
+    choices = read_json(config)
+    choices["regularization"] = {"source_weight_decay_grid": [0., .001], "target_weight_decay_grid": [0., .001]}
+    write_json(config, choices)
     target_calls, source_calls = [], []
     train_target, pretrain_source = training.train_target, training.pretrain_source
     compute = sweep.compute_repeat

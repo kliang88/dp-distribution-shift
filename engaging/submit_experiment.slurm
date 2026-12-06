@@ -3,7 +3,7 @@
 #SBATCH --partition=mit_normal
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=8
+#SBATCH --cpus-per-task=10
 #SBATCH --mem=10G
 #SBATCH --time=02:00:00
 #SBATCH --output=logs/%u/%x_%j.out
@@ -17,7 +17,7 @@ set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:?Submit this script with sbatch from the repository root}"
 umask 077
 
-CONFIG="${1:-configs/experiment.json}"
+CONFIG="${1:-configs/regularization_tuned.json}"
 OUTPUT="${2:-results/$(id -un)/run_${SLURM_JOB_ID:?Missing Slurm job ID}}"
 WORKERS="${SLURM_CPUS_PER_TASK:?Request CPUs with --cpus-per-task}"
 PYTHON="${DP_SHIFT_VENV:-.venv}/bin/python"

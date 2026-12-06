@@ -32,3 +32,19 @@ def test_config_rejects_fractional_patient_swaps_and_nonintegral_batches(choices
     choices["data"]["target_train_size"] = 23
     with pytest.raises(ValueError, match="divisible"):
         parse_config(choices)
+
+
+def test_regularization_defaults_and_config(choices):
+    config = parse_config(choices)
+    assert config.source_weight_decay == config.target_weight_decay == 0.
+    choices['regularization'] = dict(source_weight_decay=1e-4, target_weight_decay=1e-3)
+    config = parse_config(choices)
+    assert config.source_weight_decay == 1e-4
+    assert config.target_weight_decay == 1e-3
+
+
+@pytest.mark.parametrize('invalid', [-.1, float('nan'), float('inf'), True, '0.01'])
+def test_invalid_weight_decay(choices, invalid):
+    choices['regularization'] = dict(source_weight_decay=0., target_weight_decay=invalid)
+    with pytest.raises(ValueError, match='Weight decay'):
+        parse_config(choices)

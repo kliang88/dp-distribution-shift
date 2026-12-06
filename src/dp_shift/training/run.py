@@ -27,6 +27,7 @@ def run_repeat(repeat, plan, source, target, test, masks, ordinary, private, *, 
 
     def evaluate(kind, level, source_info, initial=None):
         for chosen in (ordinary, *private):
+            chosen = chosen.for_target(initial is not None)
             private_run = chosen.epsilon is not None
             method = "dp_sgd" if private_run else "sgd"
             model = build_model(dimension, seed)
@@ -38,6 +39,7 @@ def run_repeat(repeat, plan, source, target, test, masks, ordinary, private, *, 
             privacy = diagnostics.get("privacy", {})
             rows.append({**shared, **source_info, "shift_type": kind, "shift_pp": level,
                          "method": "DP-SGD" if private_run else "SGD", "epsilon": chosen.epsilon,
+                         "target_weight_decay": chosen.target_decay,
                          "auprc": float(average_precision_score(labels, probabilities)),
                          "auroc": float(roc_auc_score(labels, probabilities)),
                          "brier_score": float(brier_score_loss(labels, probabilities)),
@@ -47,7 +49,7 @@ def run_repeat(repeat, plan, source, target, test, masks, ordinary, private, *, 
 
     def evaluate_pretrained(kind, level, indices, class_weights=None, sampling_weights=None):
         source_info = {"source_size": len(indices), "source_lr": ordinary.selected.source_lr,
-                       "source_epochs": config.source_epochs,
+                       "source_epochs": config.source_epochs, "source_weight_decay": ordinary.source_decay,
                        **{f"source_{name}_count": np.count_nonzero(mask[indices]) for name, mask in masks.items()}}
         cohort = {name: values[indices] for name, values in source.items()}
         kwargs = {} if class_weights is None else {"class_weights": class_weights}

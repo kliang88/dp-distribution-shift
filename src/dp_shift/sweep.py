@@ -136,6 +136,11 @@ def run_study(output, work, config_path, records, workers, progress):
 
     progress(f"Source learning rate {selected.source_lr:g}, target learning rate {selected.target_lr:g}, "
              f"target epochs {selected.target_epochs}")
+    progress(f"Selected weight decay: source={ordinary.source_decay:g}; "
+             f"SGD scratch={ordinary.for_target(False).target_decay:g}, "
+             f"SGD pretrained={ordinary.for_target(True).target_decay:g}; "
+             f"DP-SGD scratch={private[0].for_target(False).target_decay:g}, "
+             f"DP-SGD pretrained={private[0].for_target(True).target_decay:g}")
     pending = [(repeat, plan) for repeat, plan in enumerate(plans, 1)
                if not (work / f"repeat_{repeat:02d}.json").exists()]
     if pending:

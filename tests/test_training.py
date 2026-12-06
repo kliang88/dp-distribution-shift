@@ -126,3 +126,16 @@ def test_proxy_tuning_breaks_ties_using_brier_epochs_and_learning_rate():
     assert best_candidate(candidates) == candidates[1]
     with pytest.raises(ValueError, match="No valid"):
         best_candidate([])
+
+
+def test_private_weight_decay_applied_after_privatized_gradient():
+    model = build_model(3, 10)
+    before = model_state(model)
+    loader = poisson_loader(tiny_data(), 12, generator(1))
+    model, optimizer, _, engine = wrap_private(model, make_optimizer(model, .01, momentum=0., weight_decay=.1),
+                                              loader, noise_multiplier=0., clipping_norm=1., noise_generator=generator(2))
+    # Empty batch with zero noise isolates the optimizer's data-independent decay.
+    step_batch(model, optimizer, torch.empty(0, 3), torch.empty(0), 2, private=True)
+    assert accounted_steps(engine.accountant) == 1
+    for name, value in model._module.state_dict().items():
+        torch.testing.assert_close(value, before[name] * (1 - .01 * .1))

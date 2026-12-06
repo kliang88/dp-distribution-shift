@@ -1,0 +1,57 @@
+{
+  "seed": 20261107,
+  "repeats": 20,
+  "data": {
+    "source_pool_size": 48000,
+    "proxy_train_size": 3600,
+    "proxy_validation_size": 1200,
+    "target_train_size": 3600,
+    "target_test_size": 6000
+  },
+  "pretraining": {
+    "sample_size": 20000,
+    "epochs": 32
+  },
+  "privacy": {
+    "clipping_norm": 1.0
+  },
+  "tuning": {
+    "reference_epsilon": 5.0,
+    "source_learning_rates": [
+      0.003,
+      0.01,
+      0.03
+    ],
+    "target_learning_rates": [
+      0.003,
+      0.01,
+      0.03
+    ],
+    "target_epoch_candidates": [
+      8,
+      16,
+      32
+    ]
+  },
+  "shift_pp": [
+    -8,
+    -6,
+    -4,
+    -2,
+    2,
+    4,
+    6,
+    8
+  ],
+  "epsilons": [
+    1.0,
+    2.5,
+    5.0,
+    7.5,
+    10.0
+  ],
+  "regularization": {
+    "source_weight_decay": 0.0,
+    "target_weight_decay": 0.001
+  }
+}

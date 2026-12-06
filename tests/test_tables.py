@@ -29,3 +29,20 @@ def test_full_design_has_shared_baseline_and_scratch_controls_per_method(signed_
 def test_invalid_results_fail(change, signed_results):
     with pytest.raises(ValueError):
         tables.validate(change(signed_results(2, (-2, 2), (5.,))))
+
+
+def test_legacy_results_and_regularization_validation(tmp_path, signed_results, choices):
+    from dataclasses import replace
+    from dp_shift.config import parse_config
+
+    frame = signed_results(2, (-2, 2), (5.,))
+    path = tmp_path / 'results.csv'
+    frame[tables.LEGACY_COLUMNS].to_csv(path, index=False)
+    recovered = tables.read(path)
+    pd.testing.assert_frame_equal(recovered, frame, check_dtype=False)
+    config = replace(parse_config(choices), target_weight_decay=.001)
+    with pytest.raises(ValueError, match='regularization settings'):
+        tables.validate(recovered, config)
+    tables.validate(recovered.assign(target_weight_decay=.001), config)
+    with pytest.raises(ValueError, match='regularization settings'):
+        tables.validate(recovered.assign(target_weight_decay=-.001))

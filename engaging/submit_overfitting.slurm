@@ -19,7 +19,7 @@ umask 077
 
 INPUT="${1:-results/final}"
 OUTPUT="${2:-results/$(id -un)/overfitting_${SLURM_JOB_ID:?Missing Slurm job ID}}"
-CONFIG="${3:-configs/experiment.json}"
+CONFIG="${3:-configs/regularization_tuned.json}"
 REPEATS="${5:-5}"
 WORKERS="${SLURM_CPUS_PER_TASK:?Request CPUs with --cpus-per-task}"
 PYTHON="${DP_SHIFT_VENV:-.venv}/bin/python"

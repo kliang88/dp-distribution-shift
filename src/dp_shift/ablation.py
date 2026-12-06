@@ -49,7 +49,16 @@ def controls_and_settings(input_path, config):
             dp.clipping_norm.eq(config.clipping_norm).all() and dp.delta.eq(PROTOCOL.delta).all() and
             controls.target_steps.eq(first.target_epochs * PROTOCOL.steps_per_epoch).all(),
             "Saved training settings do not match the supplied config")
-    selected = SelectedHyperparameters(float(first.source_lr), float(first.target_lr), int(first.target_epochs))
+
+    def decay(method, scratch):
+        rows = results.loc[results.method.eq(method) & results.shift_type.eq("scratch").eq(scratch)]
+        return float(rows.target_weight_decay.iloc[0])
+    selected = SelectedHyperparameters(float(first.source_lr), float(first.target_lr), int(first.target_epochs),
+                                       source_weight_decay=float(first.source_weight_decay),
+                                       sgd_scratch_weight_decay=decay("SGD", True),
+                                       sgd_pretrained_weight_decay=decay("SGD", False),
+                                       dp_sgd_scratch_weight_decay=decay("DP-SGD", True),
+                                       dp_sgd_pretrained_weight_decay=decay("DP-SGD", False))
     ordinary = TrainingSettings(config, selected)
     private = TrainingSettings(config, selected, EPSILON, float(dp.noise_multiplier.iloc[0]))
     return controls, ordinary, private
@@ -90,6 +99,8 @@ def read_previous(input_path, controls, config):
     path = Path(input_path)
     path = path / "ablation_results.csv" if path.is_dir() else path
     frame = pd.read_csv(path, float_precision="round_trip")
+    if list(frame.columns) == ["condition", *tables.LEGACY_COLUMNS, *WEIGHT_COLUMNS]:
+        frame = tables.add_legacy_regularization(frame)[["condition", *tables.COLUMNS, *WEIGHT_COLUMNS]]
     require(list(frame.columns) == ["condition", *tables.COLUMNS, *WEIGHT_COLUMNS],
             "Expected the original three-condition ablation_results.csv")
     validate_grid(frame, config.repeats, CONDITIONS)
@@ -97,6 +108,8 @@ def read_previous(input_path, controls, config):
     old_controls = frame.loc[frame.condition.isin(CONDITIONS[:2])].set_index(keys).sort_index()
     main_controls = controls.set_index(keys).sort_index()
     require(old_controls.index.equals(main_controls.index), "Previous ablation control keys differ")
+    require(old_controls[tables.REGULARIZATION].eq(main_controls[tables.REGULARIZATION]).all().all(),
+            "Previous ablation control regularization settings differ from main-study results")
     # CSV serialization may introduce tiny floating-point differences.
     try:
         pd.testing.assert_frame_equal(old_controls[main_controls.columns], main_controls,
@@ -107,6 +120,8 @@ def read_previous(input_path, controls, config):
     weighted = frame.loc[frame.condition.eq("reweighted")].set_index(["repeat", "method"]).sort_index()
     low = frame.loc[frame.condition.eq("low_prevalence")].set_index(["repeat", "method"]).sort_index()
     baseline = frame.loc[frame.condition.eq("baseline")].set_index(["repeat", "method"]).sort_index()
+    require(weighted[tables.REGULARIZATION].eq(low[tables.REGULARIZATION]).all().all(),
+            "Previous reweighted regularization settings differ from low-prevalence controls")
     fixed = [c for c in tables.COLUMNS if c not in ("repeat", "method", *tables.METRICS, "epsilon_achieved")]
     try:
         pd.testing.assert_frame_equal(weighted[fixed], low[fixed], check_dtype=False, rtol=1e-12, atol=1e-14)

@@ -19,7 +19,9 @@ SOURCE = ["source_size", *SOURCE_COUNTS, "source_lr", "source_epochs"]
 TARGET = ["target_train_size", "target_test_size", "target_test_readmission_count",
           "target_lr", "target_epochs", "target_steps"]
 PRIVACY = ["epsilon_achieved", "delta", "clipping_norm", "noise_multiplier"]
-COLUMNS = [*MODEL_KEYS, *METRICS, *SOURCE, *TARGET, "seed", *PRIVACY]
+LEGACY_COLUMNS = [*MODEL_KEYS, *METRICS, *SOURCE, *TARGET, "seed", *PRIVACY]
+REGULARIZATION = ["source_weight_decay", "target_weight_decay"]
+COLUMNS = [*LEGACY_COLUMNS, *REGULARIZATION]
 INTEGER_COLUMNS = ["repeat", "shift_pp", "source_size", *SOURCE_COUNTS, "source_epochs",
                    "target_train_size", "target_test_size", "target_test_readmission_count", "target_epochs",
                    "target_steps", "seed"]
@@ -52,6 +54,19 @@ def validate(results, config=None):
     actual = set(results[MODEL_KEYS].fillna({"epsilon": 0}).itertuples(index=False, name=None))
     require(len(actual) == len(results) and actual == expected, "Incomplete results grid or duplicate model rows")
     validate_details(results, private)
+    scratch = results.shift_type.eq("scratch")
+    source_decay = results.loc[~scratch, "source_weight_decay"]
+    target_decay = results.target_weight_decay
+    require(results.loc[scratch, "source_weight_decay"].isna().all(), "Scratch rows must have blank source weight decay")
+    for values in (source_decay, target_decay):
+        require(np.isfinite(values).all() and values.ge(0).all(),
+                "Invalid or inconsistent regularization settings")
+    regime_decays = target_decay.groupby([results.method, scratch]).nunique()
+    require(source_decay.nunique() == 1 and regime_decays.eq(1).all(),
+            "Invalid or inconsistent regularization settings")
+    if config is not None:
+        require(source_decay.isin(config.source_decays).all() and target_decay.isin(config.target_decays).all(),
+                "Saved regularization settings do not match the supplied config")
 
 
 def validate_details(results, private):
@@ -81,7 +96,15 @@ def results_path(input):
     return path / RESULTS_FILE if path.is_dir() else path
 
 
+def add_legacy_regularization(results):
+    """Older experiments used zero weight decay in both training stages."""
+    return results.assign(source_weight_decay=np.where(results.shift_type.eq("scratch"), np.nan, 0.),
+                          target_weight_decay=0.)
+
+
 def read(path):
     results = pd.read_csv(path, float_precision="round_trip")
+    if list(results.columns) == LEGACY_COLUMNS:
+        results = add_legacy_regularization(results)
     validate(results)
     return results

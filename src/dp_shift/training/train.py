@@ -11,9 +11,9 @@ from .loaders import poisson_loader, source_loader
 from .privacy import privacy_summary, wrap_private
 
 
-def make_optimizer(model, learning_rate, momentum=.9):
+def make_optimizer(model, learning_rate, momentum=.9, weight_decay=0.0):
     return torch.optim.SGD(model.parameters(), lr=learning_rate, momentum=momentum,
-                           dampening=0, weight_decay=0, nesterov=False)
+                           dampening=0, weight_decay=weight_decay, nesterov=False)
 
 
 def check_parameters(model):
@@ -54,7 +54,8 @@ def pretrain_source(model, data, settings: TrainingSettings, shuffle_generator, 
         require(len(class_weights) == 2 and all(math.isfinite(w) and w > 0 for w in class_weights),
                 "Class weights must be finite and positive")
     loader = source_loader(data, PROTOCOL.source_batch_size, shuffle_generator, sampling_weights=sampling_weights)
-    optimizer = make_optimizer(model, settings.selected.source_lr, PROTOCOL.momentum)
+    optimizer = make_optimizer(model, settings.selected.source_lr, PROTOCOL.momentum,
+                               weight_decay=settings.source_decay)
     epochs = settings.config.source_epochs
     model.train()
     steps = 0
@@ -77,7 +78,10 @@ def train_target(model, data, settings: TrainingSettings, method, sampling_gener
             "Target training requires selected hyperparameters")
     private = method == "dp_sgd"
     loader = poisson_loader(data, PROTOCOL.steps_per_epoch, sampling_generator)
-    optimizer = make_optimizer(model, settings.selected.target_lr, PROTOCOL.momentum)
+    optimizer = make_optimizer(model, settings.selected.target_lr, PROTOCOL.momentum,
+                               weight_decay=settings.target_decay)
+    # Opacus delegates to this SGD optimizer after clipping and adding noise.
+    # Weight decay uses only the current parameters; do not add it to per-example loss.
     engine = None
     if private:
         clipping_norm = settings.config.clipping_norm

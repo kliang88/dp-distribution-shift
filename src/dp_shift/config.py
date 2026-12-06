@@ -1,6 +1,6 @@
 """Configuration for the signed source-shift study."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import math
 
@@ -52,6 +52,19 @@ class Config:
     target_epoch_candidates: tuple[int, ...]
     shift_pp: tuple[int, ...]
     epsilons: tuple[float, ...]
+    source_weight_decay: float = 0.0
+    target_weight_decay: float = 0.0
+
+    source_weight_decay_grid: tuple[float, ...] | None = None
+    target_weight_decay_grid: tuple[float, ...] | None = None
+
+    @property
+    def source_decays(self):
+        return self.source_weight_decay_grid or (self.source_weight_decay,)
+
+    @property
+    def target_decays(self):
+        return self.target_weight_decay_grid or (self.target_weight_decay,)
 
     def seed_for(self, role):
         return int.from_bytes(hashlib.sha256(f"{self.seed}:{role}".encode()).digest()[:4], "big") % 2**31
@@ -62,6 +75,11 @@ class SelectedHyperparameters:
     source_lr: float
     target_lr: float | None = None
     target_epochs: int | None = None
+    source_weight_decay: float | None = None
+    sgd_scratch_weight_decay: float | None = None
+    sgd_pretrained_weight_decay: float | None = None
+    dp_sgd_scratch_weight_decay: float | None = None
+    dp_sgd_pretrained_weight_decay: float | None = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +88,26 @@ class TrainingSettings:
     selected: SelectedHyperparameters
     epsilon: float | None = None
     noise_multiplier: float | None = None
+    target_weight_decay: float | None = None
+
+    @property
+    def source_decay(self):
+        value = self.selected.source_weight_decay
+        return self.config.source_weight_decay if value is None else value
+
+    @property
+    def target_decay(self):
+        value = self.target_weight_decay
+        return self.config.target_weight_decay if value is None else value
+
+    def for_target(self, pretrained):
+        """Resolve a frozen coefficient for the optimizer and initialization regime."""
+        if self.epsilon is None:
+            value = self.selected.sgd_pretrained_weight_decay if pretrained else self.selected.sgd_scratch_weight_decay
+        else:
+            value = (self.selected.dp_sgd_pretrained_weight_decay if pretrained
+                     else self.selected.dp_sgd_scratch_weight_decay)
+        return replace(self, target_weight_decay=value)
 
 
 def parse_config(choices):
@@ -88,7 +126,23 @@ def parse_config(choices):
                 and len(set(value)) == len(value), f"Invalid {name}")
         return tuple(sorted(value))
 
-    section(choices, ("seed", "repeats", "data", "pretraining", "privacy", "tuning", "shift_pp", "epsilons"), "config")
+    keys = ("seed", "repeats", "data", "pretraining", "privacy", "tuning", "shift_pp", "epsilons")
+    has_regularization = isinstance(choices, dict) and "regularization" in choices
+    section(choices, (*keys, "regularization") if has_regularization else keys, "config")
+    regularization = choices.get("regularization", {})
+    require(isinstance(regularization, dict), "Invalid regularization section")
+    parsed_regularization = {}
+    def nonnegative(value):
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    for stage in ("source", "target"):
+        fixed, grid = f"{stage}_weight_decay", f"{stage}_weight_decay_grid"
+        require(not (fixed in regularization and grid in regularization), f"Choose either {fixed} or {grid}")
+        if fixed in regularization:
+            require(nonnegative(regularization[fixed]), "Weight decay must be finite and nonnegative")
+            parsed_regularization[fixed] = regularization[fixed]
+        if grid in regularization:
+            parsed_regularization[grid] = candidates(regularization[grid], nonnegative, grid)
+    require(regularization.keys() <= parsed_regularization.keys(), "Invalid keys in regularization")
     seed, repeats = choices["seed"], choices["repeats"]
     require(type(seed) is int and 0 <= seed < 2**32, "Invalid seed")
     require(positive_int(repeats), "Invalid repeat count")
@@ -111,7 +165,7 @@ def parse_config(choices):
                   candidates(tuning["target_learning_rates"], positive_number, "target learning rates"),
                   candidates(tuning["target_epoch_candidates"], positive_int, "target epochs"), levels,
                   candidates(choices["epsilons"], lambda value: positive_number(value) and value in PRIVACY_BUDGETS,
-                             "epsilons"))
+                             "epsilons"), **parsed_regularization)
 
 
 def load_config(path):
